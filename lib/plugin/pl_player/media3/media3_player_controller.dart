@@ -113,10 +113,12 @@ class Media3PlayerController {
     required bool isLive,
     required String userAgent,
     required String referer,
+    int? proxyPort,
   }) {
     _videoSource = videoSource;
     _isLive = isLive;
     return _invoke('open', {
+      'proxyPort': proxyPort,
       'videoSource': videoSource,
       'audioSource': audioSource,
       'sourceType': sourceType,

@@ -263,6 +263,7 @@ flutter:
 
   assets:
     - docs/licenses/bilibili-thread-ripper.txt
+    - docs/licenses/sukkaw-thread-ripper.txt
     - path: assets/images/
     - path: assets/images/logo/
     - path: assets/images/logo/ico/

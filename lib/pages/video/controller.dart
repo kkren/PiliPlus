@@ -915,14 +915,14 @@ class VideoDetailController extends GetxController
           : NetworkSource(
               videoSource: videoUrl!,
               audioSource: audioUrl,
-              videoCandidates:
+              videoTrack:
                   !isAdaptiveDash &&
                       data.dash != null &&
                       _ripperAllowed &&
                       videoUrl == VideoUtils.getCdnUrl(firstVideo.playUrls)
-                  ? firstVideo.playUrls.toList()
+                  ? firstVideo
                   : null,
-              audioCandidates: _ripperAllowed
+              audioTrack: _ripperAllowed
                   ? data.dash?.audio
                         ?.where(
                           (item) =>
@@ -934,8 +934,6 @@ class VideoDetailController extends GetxController
                                   ),
                         )
                         .firstOrNull
-                        ?.playUrls
-                        .toList()
                   : null,
               dashSourceBuilder: isAdaptiveDash && _ripperAllowed
                   ? (resolve) => DashMpdUtils.buildDataUri(
@@ -952,8 +950,13 @@ class VideoDetailController extends GetxController
                       audioItem: data.dash?.audio
                           ?.where((item) => item.id == currentAudioQa?.code)
                           .firstOrNull,
-                      resolveUrl: (item) =>
-                          resolve(item.playUrls, item is AudioItem),
+                      resolveUrl: (item) => resolve(
+                        item,
+                        VideoUtils.getCdnUrl(
+                          item.playUrls,
+                          isAudio: item is AudioItem,
+                        ),
+                      ),
                     )
                   : null,
               sourceType: isAdaptiveDash

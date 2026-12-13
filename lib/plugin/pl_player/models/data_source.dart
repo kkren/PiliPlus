@@ -1,3 +1,4 @@
+import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:path/path.dart' as path;
 
@@ -20,17 +21,17 @@ sealed class DataSource {
 
 // Rebuilds an adaptive manifest using proxy URLs for every representation.
 typedef DashSourceBuilder = String Function(
-  String Function(Iterable<String> urls, bool isAudio) resolve,
+  String Function(BaseItem item, String original) resolve,
 );
 
 class NetworkSource extends DataSource {
-  final List<String>? videoCandidates;
-  final List<String>? audioCandidates;
+  final VideoItem? videoTrack;
+  final AudioItem? audioTrack;
   final DashSourceBuilder? dashSourceBuilder;
 
   NetworkSource({
-    this.videoCandidates,
-    this.audioCandidates,
+    this.videoTrack,
+    this.audioTrack,
     this.dashSourceBuilder,
     required super.videoSource,
     required super.audioSource,

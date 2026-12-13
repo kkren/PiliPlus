@@ -126,69 +126,34 @@ private class Media3PlayerSession(
     private var bandwidthEstimateBitsPerSecond = 0L
     private var lastBandwidthLoadTimeMs = 0
     private var lastBandwidthBytesLoaded = 0L
-    private var networkSpeedBytesPerSecond = 0L
-    private var networkSpeedWindowStartedMs = 0L
-    private var networkSpeedWindowBytes = 0L
-    private var activeNetworkTransfers = 0
-    private var lastNetworkSpeedStateSentMs = 0L
+    private var networkSpeed = NetworkSpeedMeter(SystemClock::elapsedRealtime)
+    private var proxyPort: Int? = null
     private var hdrModeEnabled = false
     private var desiredSurfaceHdrHeadroom = 0f
     private var desiredWindowHdrHeadroom = 0f
     private var attachedViewId: Int? = null
 
-    private val transferListener = object : TransferListener {
-        override fun onTransferInitializing(
-            source: DataSource,
-            dataSpec: DataSpec,
-            isNetwork: Boolean,
-        ) = Unit
+    // Capture the meter for this source so late reads after a reopen cannot
+    // leak into the next video. The proxy counts its own upstream traffic.
+    private fun transferListener(meter: NetworkSpeedMeter, localPort: Int?) =
+        object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
 
-        override fun onTransferStart(
-            source: DataSource,
-            dataSpec: DataSpec,
-            isNetwork: Boolean,
-        ) {
-            if (!isNetwork) return
-            activeNetworkTransfers += 1
-            if (networkSpeedWindowStartedMs == 0L) {
-                networkSpeedWindowStartedMs = SystemClock.elapsedRealtime()
-                networkSpeedWindowBytes = 0L
+            override fun onBytesTransferred(
+                source: DataSource,
+                dataSpec: DataSpec,
+                isNetwork: Boolean,
+                bytesTransferred: Int,
+            ) {
+                if (!isNetwork || bytesTransferred <= 0) return
+                if (localPort != null && dataSpec.uri.port == localPort && dataSpec.uri.host == "127.0.0.1") return
+                meter.add(bytesTransferred)
             }
-            sendStateOnMain()
         }
-
-        override fun onBytesTransferred(
-            source: DataSource,
-            dataSpec: DataSpec,
-            isNetwork: Boolean,
-            bytesTransferred: Int,
-        ) {
-            if (!isNetwork || bytesTransferred <= 0) return
-            updateNetworkSpeed(bytesTransferred.toLong(), force = false)
-        }
-
-        override fun onTransferEnd(
-            source: DataSource,
-            dataSpec: DataSpec,
-            isNetwork: Boolean,
-        ) {
-            if (!isNetwork) return
-            if (networkSpeedWindowBytes > 0) {
-                updateNetworkSpeed(0L, force = true)
-            }
-            activeNetworkTransfers = (activeNetworkTransfers - 1).coerceAtLeast(0)
-            if (activeNetworkTransfers == 0) {
-                networkSpeedWindowStartedMs = 0L
-                networkSpeedWindowBytes = 0L
-            }
-            sendStateOnMain()
-        }
-    }
 
     private val httpFactory = DefaultHttpDataSource.Factory()
-    private val dataSourceFactory = DefaultDataSource.Factory(activity, httpFactory)
-        .setTransferListener(transferListener)
-    private val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
     private val player = ExoPlayer.Builder(activity).build()
     private var activePlayerView: PlayerView? = null
 
@@ -298,11 +263,6 @@ private class Media3PlayerSession(
                     lastBandwidthLoadTimeMs = totalLoadTimeMs
                     lastBandwidthBytesLoaded = totalBytesLoaded
                     bandwidthEstimateBitsPerSecond = bitrateEstimate
-                    networkSpeedBytesPerSecond = if (totalLoadTimeMs > 0) {
-                        totalBytesLoaded * 1000L / totalLoadTimeMs
-                    } else {
-                        0L
-                    }
                     sendState()
                 }
             },
@@ -427,6 +387,7 @@ private class Media3PlayerSession(
     }
 
     private fun open(call: MethodCall) {
+        proxyPort = call.argument<Int>("proxyPort")
         videoSource = call.argument<String>("videoSource")
         audioSource = call.argument<String>("audioSource")
         sourceType = call.argument<String>("sourceType") ?: "media"
@@ -465,6 +426,9 @@ private class Media3PlayerSession(
     }
 
     private fun buildMediaSource(video: String, audio: String?): MediaSource {
+        val dataSourceFactory = DefaultDataSource.Factory(activity, httpFactory)
+            .setTransferListener(transferListener(networkSpeed, proxyPort))
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         val isDash = sourceType == "dash"
         val videoItem = mediaItem(
             video,
@@ -657,33 +621,6 @@ private class Media3PlayerSession(
         }
     }
 
-    private fun sendStateOnMain() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            sendState()
-        } else {
-            mainHandler.post { sendState() }
-        }
-    }
-
-    private fun updateNetworkSpeed(bytesTransferred: Long, force: Boolean) {
-        val now = SystemClock.elapsedRealtime()
-        if (networkSpeedWindowStartedMs == 0L) {
-            networkSpeedWindowStartedMs = now
-        }
-        networkSpeedWindowBytes += bytesTransferred
-        val elapsedMs = now - networkSpeedWindowStartedMs
-        if (!force && elapsedMs < 250L) return
-        if (elapsedMs > 0L && networkSpeedWindowBytes > 0L) {
-            networkSpeedBytesPerSecond = networkSpeedWindowBytes * 1000L / elapsedMs
-        }
-        networkSpeedWindowStartedMs = now
-        networkSpeedWindowBytes = 0L
-        if (force || now - lastNetworkSpeedStateSentMs >= 250L) {
-            lastNetworkSpeedStateSentMs = now
-            sendStateOnMain()
-        }
-    }
-
     private fun hdrTypeName(type: Int): String {
         return when (type) {
             Display.HdrCapabilities.HDR_TYPE_DOLBY_VISION -> "DOLBY_VISION"
@@ -708,11 +645,7 @@ private class Media3PlayerSession(
         bandwidthEstimateBitsPerSecond = 0L
         lastBandwidthLoadTimeMs = 0
         lastBandwidthBytesLoaded = 0L
-        networkSpeedBytesPerSecond = 0L
-        networkSpeedWindowStartedMs = 0L
-        networkSpeedWindowBytes = 0L
-        activeNetworkTransfers = 0
-        lastNetworkSpeedStateSentMs = 0L
+        networkSpeed = NetworkSpeedMeter(SystemClock::elapsedRealtime)
     }
 
     private fun debugInfo(): Map<String, Any?> {
@@ -729,7 +662,7 @@ private class Media3PlayerSession(
             "rate" to player.playbackParameters.speed,
             "volume" to (player.volume * 100f),
             "media" to mediaInfo(),
-            "networkSpeedBytesPerSecond" to networkSpeedBytesPerSecond,
+            "networkSpeedBytesPerSecond" to networkSpeed.bytesPerSecond(),
             "bandwidthEstimateBitsPerSecond" to bandwidthEstimateBitsPerSecond,
             "lastBandwidthLoadTimeMs" to lastBandwidthLoadTimeMs,
             "lastBandwidthBytesLoaded" to lastBandwidthBytesLoaded,

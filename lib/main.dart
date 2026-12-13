@@ -98,6 +98,10 @@ void main() async {
       ['Bilibili-thread-ripper'],
       await rootBundle.loadString('docs/licenses/bilibili-thread-ripper.txt'),
     );
+    yield LicenseEntryWithLineBreaks(
+      ['Make Bilibili Great Than Ever Before — Thread Ripper'],
+      await rootBundle.loadString('docs/licenses/sukkaw-thread-ripper.txt'),
+    );
   });
   MediaKit.ensureInitialized();
   await _initAppPath();

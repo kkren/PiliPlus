@@ -33,8 +33,7 @@ import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/services/service_locator.dart';
-import 'package:PiliPlus/services/thread_ripper/auto_concurrency.dart';
-import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
+import 'package:PiliPlus/services/thread_ripper/adaptive_range_proxy.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
@@ -873,30 +872,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   RipperRangeProxy? _ripperProxy;
-  final _ripperAutoConcurrency = RipperAutoConcurrency();
+  int? get ripperDownloadSpeed => _ripperProxy?.downloadSpeed;
   int _ripperGeneration = 0;
-  bool _ripperRestarting = false;
 
   Future<DataSource?> _prepareRipperSource(DataSource source) async {
     final generation = ++_ripperGeneration;
     _ripperProxy?.close();
     _ripperProxy = null;
-    _ripperRestarting = true;
     if (isLive ||
         source is! NetworkSource ||
         !Pref.threadRipperEnabled ||
-        (source.videoCandidates?.isNotEmpty != true &&
-            source.dashSourceBuilder == null)) {
+        (source.videoTrack == null && source.dashSourceBuilder == null)) {
       return source;
     }
 
     final proxy = RipperRangeProxy(
-      concurrency: Pref.threadRipperConcurrency,
-      overseas: Pref.threadRipperOverseas,
-      customHosts: Pref.threadRipperCustomHosts,
-      autoConcurrency: Pref.threadRipperAutoConcurrency
-          ? _ripperAutoConcurrency
-          : null,
       supersedeTrackRequests: playerEngine != PlayerEngine.media3,
       userAgent: BrowserUa.pc,
     );
@@ -908,15 +898,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return null;
       }
       final video =
-          source.dashSourceBuilder?.call(
-            (urls, isAudio) => proxy.register(urls, isAudio: isAudio),
-          ) ??
-          proxy.register(source.videoCandidates!);
-      final audio =
-          source.audioSource?.isNotEmpty == true &&
-              source.audioCandidates?.isNotEmpty == true
-          ? proxy.register(source.audioCandidates!, isAudio: true)
-          : source.audioSource;
+          source.dashSourceBuilder?.call(proxy.register) ??
+          proxy.register(source.videoTrack!, source.videoSource);
+      final audioSource = source.audioSource;
+      final audio = audioSource != null && source.audioTrack != null
+          ? proxy.register(source.audioTrack!, audioSource)
+          : audioSource;
       return NetworkSource(
         videoSource: video,
         audioSource: audio,
@@ -1144,6 +1131,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final audio = dataSource.audioSource;
     final useAudioOnlySource = onlyPlayAudio.value && audio?.isNotEmpty == true;
     await player.open(
+      proxyPort: _ripperProxy?.port,
       videoSource: useAudioOnlySource ? audio! : dataSource.videoSource,
       audioSource: useAudioOnlySource ? null : audio,
       sourceType: useAudioOnlySource
@@ -1158,7 +1146,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void>? refreshPlayer() {
-    _ripperRestarting = true;
     if (dataSource is FileSource) {
       return null;
     }
@@ -1235,13 +1222,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _handlePositionChanged(Duration event) {
-    final player = _videoPlayerController;
-    final ahead = player?.state.buffer ?? Duration(seconds: buffered.value);
-    _ripperProxy?.autoConcurrency?.buffer(
-      (ahead - event).inMilliseconds / 1000,
-      isCurrentPlayerPlaying && !_ripperRestarting,
-      cacheFull: () => player?.getProperty('demuxer-cache-idle') == 'yes',
-    );
     final seconds = event.inSeconds;
     if (seconds != position.value) {
       if (seconds == 0 && playerStatus.isPlaying) {
@@ -1268,14 +1248,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void _handleBufferingChanged(bool buffering) {
-    if (buffering &&
-        !isBuffering.value &&
-        !_ripperRestarting &&
-        isCurrentPlayerPlaying &&
-        positionInMilliseconds > 0) {
-      _ripperProxy?.autoConcurrency?.stall();
-    }
-    if (!buffering) _ripperRestarting = false;
     isBuffering.value = buffering;
     if (!playerStatus.isCompleted) {
       _stopWakeLockTimer();
@@ -1300,7 +1272,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     final text = _formatMedia3NetworkSpeed(
-      event['networkSpeedBytesPerSecond'],
+      (event['networkSpeedBytesPerSecond'] as num? ?? 0) +
+          (ripperDownloadSpeed ?? 0),
     );
     if (media3NetworkSpeed.value != text) {
       media3NetworkSpeed.value = text;
@@ -1454,7 +1427,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = position.inSeconds;
 
     danmakuController?.clear();
-    _ripperRestarting = true;
     try {
       await (_media3PlayerController?.seek(position) ??
           _videoPlayerController?.seek(position));

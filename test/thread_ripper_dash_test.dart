@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
-import 'package:PiliPlus/services/thread_ripper/range_proxy.dart';
+import 'package:PiliPlus/services/thread_ripper/adaptive_range_proxy.dart';
 import 'package:PiliPlus/utils/dash_mpd_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,6 +74,7 @@ void main() {
           final url = proxy.registerCandidates(
             item.playUrls.map(Uri.parse).toList(),
             isAudio: item is AudioItem,
+            indexEnd: 1999,
           );
           mapped.add(url);
           return url;

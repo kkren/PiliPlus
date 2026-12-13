@@ -23,9 +23,9 @@ dev_dependencies:
 YAML
 ln -s "$repo_dir/lib" "$suite_dir/lib"
 mkdir "$suite_dir/test"
-for entry in thread_ripper_test.dart thread_ripper_auto_test.dart thread_ripper_dash_test.dart fixtures; do
+for entry in thread_ripper_test.dart thread_ripper_dash_test.dart thread_ripper_adaptive_test.dart; do
   ln -s "$repo_dir/test/$entry" "$suite_dir/test/$entry"
 done
 cd -- "$suite_dir"
 "$flutter_bin" pub get --offline
-"$flutter_bin" test --no-pub --reporter expanded test/thread_ripper_test.dart test/thread_ripper_auto_test.dart test/thread_ripper_dash_test.dart
+"$flutter_bin" test --no-pub --reporter expanded test/thread_ripper_test.dart test/thread_ripper_dash_test.dart test/thread_ripper_adaptive_test.dart
